@@ -1,4 +1,12 @@
-backend/node_modules/
-backend/.env
+# Top-level dependencies
 node_modules/
+
+# Nested project dependencies
+backend/node_modules/
+frontend/node_modules/
+
+# Environment files across all environments
 .env
+backend/.env
+frontend/.env
+*.env.local
