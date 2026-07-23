@@ -1,8 +1,112 @@
-import React from 'react';
+import React, { useState } from 'react';
+import axios from 'axios';
 import { useCart } from '../context/CartContext';
+
+// Your live hosted Render API URL
+const API_BASE_URL = 'https://sktmasalaest.onrender.com';
 
 const CartDrawer = ({ isOpen, onClose }) => {
   const { cart, removeFromCart, addToCart, getCartTotal, clearCart } = useCart();
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  // Helper function to dynamically load Razorpay script
+  const loadRazorpayScript = () => {
+    return new Promise((resolve) => {
+      if (window.Razorpay) {
+        resolve(true);
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  // Main payment handler
+  const handleCheckout = async () => {
+    setIsProcessing(true);
+
+    try {
+      // 1. Load Razorpay script
+      const res = await loadRazorpayScript();
+      if (!res) {
+        alert('Razorpay SDK failed to load. Are you online?');
+        setIsProcessing(false);
+        return;
+      }
+
+      // 2. Call your live Render backend to create an order
+      const totalAmount = getCartTotal();
+      const orderResponse = await axios.post(`${API_BASE_URL}/api/payment/create-order`, {
+        amount: totalAmount,
+        cartItems: cart
+      });
+
+      const orderData = orderResponse.data;
+
+      if (!orderData.success) {
+        alert(orderData.message || 'Error creating payment order');
+        setIsProcessing(false);
+        return;
+      }
+
+      // 3. Configure Razorpay checkout popup options
+      const options = {
+        key: orderData.key,
+        amount: orderData.order.amount,
+        currency: orderData.order.currency,
+        name: 'SK Masala',
+        description: 'Order Payment',
+        order_id: orderData.order.id,
+        handler: async function (response) {
+          try {
+            // 4. Verify payment on your backend
+            const verifyRes = await axios.post(`${API_BASE_URL}/api/payment/verify-payment`, {
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature
+            });
+
+            if (verifyRes.data.success) {
+              alert('Payment Successful! Thank you for ordering from SK Masala.');
+              clearCart();
+              onClose();
+            } else {
+              alert('Payment Verification Failed!');
+            }
+          } catch (err) {
+            console.error('Payment Verification Error:', err);
+            alert('Payment verification failed on the server.');
+          } finally {
+            setIsProcessing(false);
+          }
+        },
+        prefill: {
+          name: 'Customer',
+          email: 'customer@example.com',
+          contact: '9999999999'
+        },
+        theme: {
+          color: '#065f46' // Matches emerald theme
+        },
+        modal: {
+          ondismiss: function () {
+            setIsProcessing(false);
+          }
+        }
+      };
+
+      const paymentObject = new window.Razorpay(options);
+      paymentObject.open();
+
+    } catch (error) {
+      console.error('Checkout Error:', error);
+      alert(error.response?.data?.message || 'Something went wrong during checkout. Please try again.');
+      setIsProcessing(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -100,15 +204,17 @@ const CartDrawer = ({ isOpen, onClose }) => {
               <div className="flex gap-2">
                 <button 
                   onClick={clearCart}
-                  className="px-4 py-3 bg-zinc-200 hover:bg-zinc-300 text-zinc-700 font-bold text-xs uppercase tracking-wider rounded-xl transition-all"
+                  disabled={isProcessing}
+                  className="px-4 py-3 bg-zinc-200 hover:bg-zinc-300 text-zinc-700 font-bold text-xs uppercase tracking-wider rounded-xl transition-all disabled:opacity-50"
                 >
                   Clear
                 </button>
                 <button 
-                  onClick={() => alert("Proceeding with your dynamic cart payment checkout flow...")}
-                  className="flex-1 bg-emerald-800 hover:bg-emerald-900 text-white text-center font-bold text-sm uppercase tracking-wider py-3.5 px-6 rounded-xl shadow-lg shadow-emerald-800/10 transition-all"
+                  onClick={handleCheckout}
+                  disabled={isProcessing}
+                  className="flex-1 bg-emerald-800 hover:bg-emerald-900 text-white text-center font-bold text-sm uppercase tracking-wider py-3.5 px-6 rounded-xl shadow-lg shadow-emerald-800/10 transition-all disabled:opacity-50"
                 >
-                  Checkout Now
+                  {isProcessing ? 'Processing...' : 'Checkout Now'}
                 </button>
               </div>
             </div>
